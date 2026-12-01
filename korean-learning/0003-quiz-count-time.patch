@@ -1,0 +1,167 @@
+From ee377f8d93e50a088f2b6c7a59c20bfb0978f891 Mon Sep 17 00:00:00 2001
+From: gyeotjari <gyeotjari@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 00:28:30 +0000
+Subject: [PATCH] =?UTF-8?q?=EC=98=A4=EB=8A=98=EC=9D=98=20=ED=80=B4?=
+ =?UTF-8?q?=EC=A6=88:=20=EC=88=AB=EC=9E=90=20=EB=AC=B8=EC=A0=9C=EC=97=90?=
+ =?UTF-8?q?=20=EA=B0=9C=EC=88=98=C2=B7=EC=8B=9C=EA=B0=81=20=EC=9D=BD?=
+ =?UTF-8?q?=EA=B8=B0=20=EC=84=9E=EA=B8=B0=20(=EC=8B=9C=EC=A0=9C=ED=92=88,?=
+ =?UTF-8?q?=200001=20=EB=8B=A4=EC=9D=8C=EC=97=90=20=EC=A0=81=EC=9A=A9)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ app/[lang]/tools/daily-quiz/DailyQuiz.tsx | 30 ++++++++++++++++++++---
+ content/en/tools.json                     |  5 ++--
+ content/ko/tools.json                     |  5 ++--
+ content/zh/tools.json                     |  5 ++--
+ 4 files changed, 36 insertions(+), 9 deletions(-)
+
+diff --git a/app/[lang]/tools/daily-quiz/DailyQuiz.tsx b/app/[lang]/tools/daily-quiz/DailyQuiz.tsx
+index 8b99f00..99371dc 100644
+--- a/app/[lang]/tools/daily-quiz/DailyQuiz.tsx
++++ b/app/[lang]/tools/daily-quiz/DailyQuiz.tsx
+@@ -3,6 +3,7 @@
+ import { useMemo, useState } from "react";
+ import { formatNumber } from "@/components/parts/Calculator";
+ import { numberToKorean } from "@/lib/korean-number";
++import { COUNTERS, nativeKorean } from "@/lib/native-number";
+ import { makeChoices, seededRandom, shuffle } from "@/lib/quiz";
+ import { speakKorean } from "@/lib/speech";
+ import { useIsClient, useStoredJSON } from "@/lib/storage";
+@@ -10,7 +11,7 @@ import type { ToolUi } from "@/lib/content";
+ 
+ type Ui = ToolUi<"daily-quiz">;
+ type Item = { ko: string; meaning: string };
+-type Question = { type: "meaning" | "sign" | "number"; prompt: string; speak?: string; answer: string; choices: string[] };
++type Question = { type: "meaning" | "sign" | "number" | "read"; prompt: string; speak?: string; answer: string; choices: string[] };
+ type Results = Record<string, { score: number; picks: string[] }>;
+ 
+ const TOTAL = 5;
+@@ -26,7 +27,7 @@ function hash(s: string) {
+   return h >>> 0;
+ }
+ 
+-// 날짜로 정해지는 오늘의 5문제: 문장 2 + 간판 2 + 가격 1
++// 날짜로 정해지는 오늘의 5문제: 문장 2 + 간판 2 + 숫자 1 (가격 1/2, 세기 1/4, 시각 1/4)
+ function buildQuiz(date: string, phrasePool: Item[], signPool: Item[]): Question[] {
+   const rand = seededRandom(hash(date));
+   const phrases = shuffle(phrasePool, rand).slice(0, 2);
+@@ -47,6 +48,11 @@ function buildQuiz(date: string, phrasePool: Item[], signPool: Item[]): Question
+       choices: makeChoices(s.meaning, signPool.map((x) => x.meaning), rand),
+     })),
+   ];
++  const kind = rand();
++  if (kind >= 0.5) {
++    qs.push(kind < 0.75 ? countQuestion(rand) : timeQuestion(rand));
++    return shuffle(qs, rand).slice(0, TOTAL);
++  }
+   // 가격 문제: 헷갈리기 쉬운 비슷한 숫자를 보기로 넣어요
+   const price = (Math.floor(rand() * 90) + 10) * 500; // 5,000 ~ 49,500
+   const near = [price + 1000, price - 500, price * 10, price + 10000].filter((n) => n > 0 && n !== price);
+@@ -59,6 +65,24 @@ function buildQuiz(date: string, phrasePool: Item[], signPool: Item[]): Question
+   return shuffle(qs, rand).slice(0, TOTAL);
+ }
+ 
++// 세기 문제: "3개" → "세 개". 한자어로 읽기(삼 개), 줄이지 않은 꼴(셋 개)을 틀린 보기로 넣어요.
++function countQuestion(rand: () => number): Question {
++  const c = COUNTERS.filter((x) => x.id !== "hour")[Math.floor(rand() * (COUNTERS.length - 1))];
++  const n = 1 + Math.floor(rand() * Math.min(c.max, 20));
++  const answer = `${nativeKorean(n, true)} ${c.ko}`;
++  const wrong = [`${numberToKorean(n)} ${c.ko}`, `${nativeKorean(n)} ${c.ko}`, `${nativeKorean(n === 20 ? 19 : n + 1, true)} ${c.ko}`];
++  return { type: "read", prompt: `${n}${c.ko}`, answer, choices: shuffle([answer, ...new Set(wrong.filter((w) => w !== answer))], rand).slice(0, 4) };
++}
++
++// 시각 문제: "3:20" → "세 시 이십 분". 시를 한자어로(삼 시), 분을 고유어로(스무 분) 읽은 것을 틀린 보기로.
++function timeQuestion(rand: () => number): Question {
++  const h = 1 + Math.floor(rand() * 12);
++  const m = (1 + Math.floor(rand() * 11)) * 5; // 5~55분 (분을 꼭 읽게)
++  const answer = `${nativeKorean(h, true)} 시 ${numberToKorean(m)} 분`;
++  const wrong = [`${numberToKorean(h)} 시 ${numberToKorean(m)} 분`, `${nativeKorean(h, true)} 시 ${nativeKorean(m, true)} 분`, `${nativeKorean(h === 12 ? 1 : h + 1, true)} 시 ${numberToKorean(m)} 분`];
++  return { type: "read", prompt: `${h}:${String(m).padStart(2, "0")}`, answer, choices: shuffle([answer, ...wrong], rand) };
++}
++
+ function streakDays(results: Results, today: string) {
+   let count = 0;
+   const d = new Date(`${today}T00:00:00`);
+@@ -147,7 +171,7 @@ function QuizBody({ ui, phrasePool, signPool }: { ui: Ui; phrasePool: Item[]; si
+ 
+   const q = questions[index];
+   const picked = picks[index];
+-  const label = q.type === "meaning" ? ui.typeMeaning : q.type === "sign" ? ui.typeSign : ui.typeNumber;
++  const label = q.type === "meaning" ? ui.typeMeaning : q.type === "sign" ? ui.typeSign : q.type === "read" ? ui.typeRead : ui.typeNumber;
+   const isLast = index === TOTAL - 1;
+ 
+   function choose(c: string) {
+diff --git a/content/en/tools.json b/content/en/tools.json
+index 81a65c0..7ee87bf 100644
+--- a/content/en/tools.json
++++ b/content/en/tools.json
+@@ -1073,7 +1073,7 @@
+   },
+   "daily-quiz": {
+     "about": [
+-      "Five quick questions every day: phrases, signs and prices.",
++      "Five quick questions every day: phrases, signs and numbers (prices, counting, time).",
+       "Everyone gets the same questions on the same day. Come back tomorrow for new ones.",
+       "Your results are saved on this device only."
+     ],
+@@ -1105,7 +1105,8 @@
+       "comeBack": "New questions tomorrow.",
+       "played": "Days played",
+       "streak": "Day streak",
+-      "review": "Review answers"
++      "review": "Review answers",
++      "typeRead": "How do you read this?"
+     }
+   },
+   "currency-converter": {
+diff --git a/content/ko/tools.json b/content/ko/tools.json
+index 2af5060..b360bec 100644
+--- a/content/ko/tools.json
++++ b/content/ko/tools.json
+@@ -1073,7 +1073,7 @@
+   },
+   "daily-quiz": {
+     "about": [
+-      "매일 5문제: 문장, 간판, 가격.",
++      "매일 5문제: 문장, 간판, 숫자(가격·개수·시각).",
+       "같은 날에는 모두 같은 문제가 나와요. 내일 다시 오면 새 문제가 있어요.",
+       "결과는 이 기기에만 저장돼요."
+     ],
+@@ -1105,7 +1105,8 @@
+       "comeBack": "내일 새 문제가 나와요.",
+       "played": "푼 날",
+       "streak": "연속 일수",
+-      "review": "정답 다시 보기"
++      "review": "정답 다시 보기",
++      "typeRead": "어떻게 읽을까요?"
+     }
+   },
+   "currency-converter": {
+diff --git a/content/zh/tools.json b/content/zh/tools.json
+index 4ec2a77..fbaef70 100644
+--- a/content/zh/tools.json
++++ b/content/zh/tools.json
+@@ -1073,7 +1073,7 @@
+   },
+   "daily-quiz": {
+     "about": [
+-      "每天5道题：句子、招牌和价格。",
++      "每天5道题：句子、招牌和数字（价格、数量、时间）。",
+       "同一天大家的题目都一样，明天再来就有新题。",
+       "结果只保存在这台设备上。"
+     ],
+@@ -1105,7 +1105,8 @@
+       "comeBack": "明天有新题目。",
+       "played": "答题天数",
+       "streak": "连续天数",
+-      "review": "查看答案"
++      "review": "查看答案",
++      "typeRead": "这个怎么读？"
+     }
+   },
+   "currency-converter": {
+-- 
+2.43.0
+
