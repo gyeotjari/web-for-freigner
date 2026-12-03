@@ -1,0 +1,236 @@
+From 4af27838f563e17f7adb0603df21b6410e47552f Mon Sep 17 00:00:00 2001
+From: gyeotjari <gyeotjari@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:27:03 +0000
+Subject: [PATCH 20/20] =?UTF-8?q?=EC=98=A4=EB=8A=98=EC=9D=98=20=ED=80=B4?=
+ =?UTF-8?q?=EC=A6=88:=20=EB=AC=B8=EC=9E=A5=20=ED=8B=80=20=EB=AC=B8?=
+ =?UTF-8?q?=EC=A0=9C=201=EA=B0=9C=20(=EB=9C=BB=20=EB=B3=B4=EA=B3=A0=20?=
+ =?UTF-8?q?=EB=A7=9E=EB=8A=94=20=ED=95=9C=EA=B5=AD=EC=96=B4=20=EB=AC=B8?=
+ =?UTF-8?q?=EC=9E=A5=20=EA=B3=A0=EB=A5=B4=EA=B8=B0)=20(=EC=8B=9C=EC=A0=9C?=
+ =?UTF-8?q?=ED=92=88)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ app/[lang]/tools/daily-quiz/DailyQuiz.tsx | 45 ++++++++++++++++++-----
+ app/[lang]/tools/daily-quiz/page.tsx      | 12 +++++-
+ content/en/tools.json                     |  5 ++-
+ content/ko/tools.json                     |  5 ++-
+ content/zh/tools.json                     |  5 ++-
+ 5 files changed, 56 insertions(+), 16 deletions(-)
+
+diff --git a/app/[lang]/tools/daily-quiz/DailyQuiz.tsx b/app/[lang]/tools/daily-quiz/DailyQuiz.tsx
+index 697b281..d6b7782 100644
+--- a/app/[lang]/tools/daily-quiz/DailyQuiz.tsx
++++ b/app/[lang]/tools/daily-quiz/DailyQuiz.tsx
+@@ -8,11 +8,12 @@ import { makeChoices, seededRandom, shuffle } from "@/lib/quiz";
+ import { speakKorean } from "@/lib/speech";
+ import { useIsClient, useStoredJSON } from "@/lib/storage";
+ import type { ToolUi } from "@/lib/content";
++import { fillPattern, type Frame } from "../sentence-patterns/SentenceBuilder";
+ 
+ type Ui = ToolUi<"daily-quiz">;
+ type Item = { ko: string; meaning: string };
+ type MenuItem = Item & { example: string };
+-type Question = { type: "meaning" | "sign" | "menu" | "number" | "count" | "time"; prompt: string; hint?: string; speak?: string; answer: string; choices: string[] };
++type Question = { type: "meaning" | "sign" | "menu" | "number" | "count" | "time" | "pattern"; prompt: string; hint?: string; speak?: string; answer: string; choices: string[] };
+ type Results = Record<string, { score: number; picks: string[] }>;
+ 
+ const TOTAL = 5;
+@@ -75,10 +76,29 @@ function numberQuestion(rand: () => number): Question {
+   };
+ }
+ 
+-// 날짜로 정해지는 오늘의 5문제: 문장 2 + 간판 1 + 메뉴판 단어 1 + 숫자 1 (가격·세기·시각 중 하나)
+-function buildQuiz(date: string, phrasePool: Item[], signPool: Item[], menuPool: MenuItem[]): Question[] {
++// 문장 틀 문제 하나: 뜻("Do you have a charger?")을 보여 주고, 같은 단어를 다른 틀에 넣은 한국어 문장 중에서 고르기.
++// 예) 충전기 있어요? / 충전기 주세요 / 충전기 어디예요? / 충전기 돼요?
++function patternQuestion(frames: Frame[], rand: () => number): Question {
++  const f = frames[Math.floor(rand() * frames.length)];
++  const w = f.words[Math.floor(rand() * f.words.length)];
++  const right = fillPattern(f.pattern, w.ko);
++  const wrongs = shuffle(
++    frames.filter((x) => x.id !== f.id).map((x) => fillPattern(x.pattern, w.ko)),
++    rand,
++  ).filter((x) => x !== right);
++  return {
++    type: "pattern",
++    prompt: f.meaning.replace("{N}", w.meaning),
++    speak: undefined,
++    answer: right,
++    choices: shuffle([right, ...wrongs.slice(0, 3)], rand),
++  };
++}
++
++// 날짜로 정해지는 오늘의 5문제: 문장 2(문장 틀 데이터가 있으면 문장 1 + 문장 틀 1) + 간판 1 + 메뉴판 단어 1 + 숫자 1
++function buildQuiz(date: string, phrasePool: Item[], signPool: Item[], menuPool: MenuItem[], framePool: Frame[]): Question[] {
+   const rand = seededRandom(hash(date));
+-  const phrases = shuffle(phrasePool, rand).slice(0, 2);
++  const phrases = shuffle(phrasePool, rand).slice(0, framePool.length ? 1 : 2);
+   // 메뉴판 단어가 없으면(데이터가 비면) 예전처럼 간판 2문제
+   const signs = shuffle(signPool, rand).slice(0, menuPool.length ? 1 : 2);
+   const menus = shuffle(menuPool, rand).slice(0, menuPool.length ? 1 : 0);
+@@ -108,6 +128,7 @@ function buildQuiz(date: string, phrasePool: Item[], signPool: Item[], menuPool:
+     })),
+   ];
+   qs.push(numberQuestion(rand));
++  if (framePool.length) qs.push(patternQuestion(framePool, rand));
+   return shuffle(qs, rand).slice(0, TOTAL);
+ }
+ 
+@@ -123,7 +144,7 @@ function streakDays(results: Results, today: string) {
+   }
+ }
+ 
+-type Props = { ui: Ui; phrasePool: Item[]; signPool: Item[]; menuPool: MenuItem[] };
++type Props = { ui: Ui; phrasePool: Item[]; signPool: Item[]; menuPool: MenuItem[]; framePool: Frame[] };
+ 
+ export function DailyQuiz(props: Props) {
+   const isClient = useIsClient();
+@@ -131,9 +152,12 @@ export function DailyQuiz(props: Props) {
+   return <QuizBody {...props} />;
+ }
+ 
+-function QuizBody({ ui, phrasePool, signPool, menuPool }: Props) {
++function QuizBody({ ui, phrasePool, signPool, menuPool, framePool }: Props) {
+   const today = todayKey();
+-  const questions = useMemo(() => buildQuiz(today, phrasePool, signPool, menuPool), [today, phrasePool, signPool, menuPool]);
++  const questions = useMemo(
++    () => buildQuiz(today, phrasePool, signPool, menuPool, framePool),
++    [today, phrasePool, signPool, menuPool, framePool],
++  );
+   const [results, setResults] = useStoredJSON<Results>("kt:quiz:results", {});
+   const [started, setStarted] = useState(false);
+   const [index, setIndex] = useState(0);
+@@ -212,7 +236,9 @@ function QuizBody({ ui, phrasePool, signPool, menuPool }: Props) {
+           ? ui.typeCount
+           : q.type === "time"
+             ? ui.typeTime
+-            : ui.typeNumber;
++            : q.type === "pattern"
++              ? ui.typePattern
++              : ui.typeNumber;
+   const isLast = index === TOTAL - 1;
+ 
+   function choose(c: string) {
+@@ -243,7 +269,7 @@ function QuizBody({ ui, phrasePool, signPool, menuPool }: Props) {
+       </div>
+       <p className="font-semibold">{label}</p>
+       <div className="flex items-center justify-center gap-3 rounded-2xl border border-line bg-card py-6">
+-        <span lang="ko" className="px-3 text-center text-3xl font-bold">
++        <span lang={q.type === "pattern" ? undefined : "ko"} className={`px-3 text-center font-bold ${q.type === "pattern" ? "text-2xl" : "text-3xl"}`}>
+           {q.prompt}
+           {q.hint && <span className="mt-1 block text-sm font-normal text-muted">{ui.menuExample.replace("{word}", q.hint)}</span>}
+         </span>
+@@ -261,6 +287,7 @@ function QuizBody({ ui, phrasePool, signPool, menuPool }: Props) {
+               key={c}
+               type="button"
+               onClick={() => choose(c)}
++              lang={q.type === "pattern" ? "ko" : undefined}
+               className={`rounded-xl border-2 bg-card p-3 text-left font-semibold ${state}`}
+             >
+               {c}
+diff --git a/app/[lang]/tools/daily-quiz/page.tsx b/app/[lang]/tools/daily-quiz/page.tsx
+index 8c0330a..ae0f243 100644
+--- a/app/[lang]/tools/daily-quiz/page.tsx
++++ b/app/[lang]/tools/daily-quiz/page.tsx
+@@ -5,6 +5,7 @@ import { getToolContent } from "@/lib/content";
+ import { ToolLayout } from "@/components/ToolLayout";
+ import phrases from "@/data/phrases.json";
+ import hangul from "@/data/hangul.json";
++import patterns from "@/data/sentence-patterns.json";
+ import { DailyQuiz } from "./DailyQuiz";
+ 
+ const SLUG = "daily-quiz";
+@@ -26,9 +27,18 @@ export default async function Page({ params }: PageProps<"/[lang]/tools/daily-qu
+   // 메뉴판 단어 (볶음·찌개…): 한글 읽기 도구의 메뉴판 카드와 같은 데이터
+   const menuPool = hangul.menuWords.map((w) => ({ ko: w.ko, meaning: pick(w.meaning, meaningLang), example: w.example }));
+ 
++  // 문장 틀 (○○ 주세요·○○ 있어요?…): '문장 틀로 말하기' 도구와 같은 데이터
++  const framePool = patterns.frames.map((f) => ({
++    id: f.id,
++    pattern: f.pattern,
++    meaning: pick(f.meaning, meaningLang),
++    tip: "",
++    words: f.words.map((w) => ({ ko: w.ko, meaning: pick(w.meaning, meaningLang) })),
++  }));
++
+   return (
+     <ToolLayout lang={lang} slug={SLUG} about={content.about} faq={content.faq} sources={[]}>
+-      <DailyQuiz ui={content.ui} phrasePool={phrasePool} signPool={signPool} menuPool={menuPool} />
++      <DailyQuiz ui={content.ui} phrasePool={phrasePool} signPool={signPool} menuPool={menuPool} framePool={framePool} />
+     </ToolLayout>
+   );
+ }
+diff --git a/content/en/tools.json b/content/en/tools.json
+index 3895eaf..f664b98 100644
+--- a/content/en/tools.json
++++ b/content/en/tools.json
+@@ -1107,7 +1107,7 @@
+   },
+   "daily-quiz": {
+     "about": [
+-      "Five quick questions every day: phrases, a sign, a menu word and a number.",
++      "Five quick questions every day: a phrase, a sentence pattern, a sign, a menu word and a number.",
+       "Everyone gets the same questions on the same day. Come back tomorrow for new ones.",
+       "Your results are saved on this device only."
+     ],
+@@ -1143,7 +1143,8 @@
+       "typeCount": "How do you say this amount?",
+       "typeTime": "How do you read this time?",
+       "typeMenu": "What does this menu word mean?",
+-      "menuExample": "e.g. {word}"
++      "menuExample": "e.g. {word}",
++      "typePattern": "Which Korean sentence means this?"
+     }
+   },
+   "currency-converter": {
+diff --git a/content/ko/tools.json b/content/ko/tools.json
+index 2b8f9da..638104f 100644
+--- a/content/ko/tools.json
++++ b/content/ko/tools.json
+@@ -1107,7 +1107,7 @@
+   },
+   "daily-quiz": {
+     "about": [
+-      "매일 5문제: 문장, 간판, 메뉴판 단어, 숫자.",
++      "매일 5문제: 문장, 문장 틀, 간판, 메뉴판 단어, 숫자.",
+       "같은 날에는 모두 같은 문제가 나와요. 내일 다시 오면 새 문제가 있어요.",
+       "결과는 이 기기에만 저장돼요."
+     ],
+@@ -1143,7 +1143,8 @@
+       "typeCount": "이 개수는 어떻게 말해요?",
+       "typeTime": "이 시각은 어떻게 읽어요?",
+       "typeMenu": "이 메뉴판 단어는 무슨 뜻일까요?",
+-      "menuExample": "예: {word}"
++      "menuExample": "예: {word}",
++      "typePattern": "이 뜻의 한국어 문장은 무엇일까요?"
+     }
+   },
+   "currency-converter": {
+diff --git a/content/zh/tools.json b/content/zh/tools.json
+index 9ca1b04..d04442c 100644
+--- a/content/zh/tools.json
++++ b/content/zh/tools.json
+@@ -1107,7 +1107,7 @@
+   },
+   "daily-quiz": {
+     "about": [
+-      "每天5道题：句子、招牌、菜单用词和数字。",
++      "每天5道题：句子、句型、招牌、菜单用词和数字。",
+       "同一天大家的题目都一样，明天再来就有新题。",
+       "结果只保存在这台设备上。"
+     ],
+@@ -1143,7 +1143,8 @@
+       "typeCount": "这个数量怎么说？",
+       "typeTime": "这个时间怎么读？",
+       "typeMenu": "这个菜单用词是什么意思？",
+-      "menuExample": "例：{word}"
++      "menuExample": "例：{word}",
++      "typePattern": "哪一句韩语是这个意思？"
+     }
+   },
+   "currency-converter": {
+-- 
+2.43.0
+
